@@ -1,0 +1,649 @@
+{
+    "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PANEL",
+    "meta": {
+        "version": "PLCN_v3",
+        "update_url": null
+    },
+    "exported_at": "2026-12-08T07:29:42+00:00",
+    "name": "Bellwright (Wine, mods)",
+    "author": "222327765+lilldaddyyy@users.noreply.github.com",
+    "uuid": "6f1d3b52-8a47-4c1e-9b0e-2d5a7c8e4b13",
+    "description": "Bellwright dedicated server (Steam app 4664430, Windows-only) running under Wine. The launch line, ports, mod layout and admin channel are taken from Donkey Crew's own Bellwright Server Manager. Workshop mods are kept in load order from one variable; Stop saves the world and shuts down through the game's admin channel (with an in-game countdown when players are online; an empty, paused server is saved and then stopped). Console commands: stop, save, say <text>, status. The game's 23 world settings (raids, bandits, hunger, damage, village needs...) are egg variables, applied to the world at every start. Needs 3 allocations: game port (primary, default 7850), Query Port (27165), Ping Port (27265).",
+    "icon": null,
+    "tags": [],
+    "features": [],
+    "docker_images": {
+        "Wine Staging (recommended)": "ghcr.io/parkervcp/yolks:wine_staging",
+        "Wine latest": "ghcr.io/parkervcp/yolks:wine_latest",
+        "Wine 10 (pinned, Debian 12)": "ghcr.io/parkervcp/yolks:wine_10",
+        "Wine 11": "ghcr.io/parkervcp/yolks:wine_11"
+    },
+    "file_denylist": [],
+    "startup_commands": {
+        "Default": "exec bash ./bellwright-start.sh"
+    },
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"Bellwright server is ready\"\n}",
+        "logs": "{}",
+        "stop": "stop"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Bellwright dedicated server (Windows build, run under Wine) - Pelican install script\n#\n# Server files: /mnt/server      Install image: ghcr.io/parkervcp/installers:debian\n#\n# Installs the WINDOWS depot of Steam app 4664430 (the only build there is), plus SteamCMD in\n# /mnt/server/steamcmd, which the yolks:wine_* runtime image uses for AUTO_UPDATE and this egg's\n# start script uses for Workshop mods (game 1812450).\n# World saves, config and mods live in /mnt/server/ServerData (the game's -UserDir). Reinstalling\n# never deletes ServerData.\n\nif [[ \"${STEAM_USER}\" == \"\" ]] || [[ \"${STEAM_PASS}\" == \"\" ]]; then\n    echo \"Steam user is not set, using anonymous.\"\n    STEAM_USER=anonymous\n    STEAM_PASS=\"\"\n    STEAM_AUTH=\"\"\nfi\n\ncd /tmp\nmkdir -p /mnt/server/steamcmd /mnt/server/steamapps\ncurl -sSL -o steamcmd.tar.gz https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz\ntar -xzf steamcmd.tar.gz -C /mnt/server/steamcmd\ncd /mnt/server/steamcmd\nchown -R root:root /mnt\n# SteamCMD's HOME must NOT be the install folder: with HOME=/mnt/server it can treat its own files as the game\n# library and fail in preallocation, reported as \"Missing configuration\" (found by a second, independent build).\nexport HOME=/tmp/steamcmd-home\nmkdir -p \"$HOME\"\n\n# Stale SteamCMD metadata can point at a manifest Steam no longer serves ('Access Denied').\nrm -rf /mnt/server/Steam/appcache /mnt/server/Steam/depotcache \\\n    /mnt/server/steamapps/appmanifest_${SRCDS_APPID}.acf /mnt/server/steamapps/downloading\n\n# The platform flag must come BEFORE +login, or SteamCMD fails with \"Missing configuration\"\n# (lesson from the Palworld Wine egg).\n./steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir /mnt/server \\\n    +login ${STEAM_USER} ${STEAM_PASS} ${STEAM_AUTH} \\\n    +app_update ${SRCDS_APPID} $( [[ -z ${SRCDS_BETAID} ]] || printf %s \"-beta ${SRCDS_BETAID}\" ) \\\n    $( [[ -z ${SRCDS_BETAPASS} ]] || printf %s \"-betapassword ${SRCDS_BETAPASS}\" ) validate +quit\n\nmkdir -p /mnt/server/.steam/sdk32 /mnt/server/.steam/sdk64\ncp -v linux32/steamclient.so /mnt/server/.steam/sdk32/steamclient.so\ncp -v linux64/steamclient.so /mnt/server/.steam/sdk64/steamclient.so\n\nif [ ! -f /mnt/server/Bellwright/Binaries/Win64/BellwrightServer-Win64-Shipping.exe ] && \\\n   [ ! -f /mnt/server/Bellwright/Binaries/Win64/BellwrightServer.exe ]; then\n    echo \"#########################################################\"\n    echo \"# [ERROR] SteamCMD finished but no Bellwright server exe\"\n    echo \"# is in Bellwright/Binaries/Win64. Check the log above,\"\n    echo \"# then Reinstall.\"\n    echo \"#########################################################\"\nfi\nprintf '1812450' > /mnt/server/Bellwright/Binaries/Win64/steam_appid.txt 2>/dev/null\n\nmkdir -p /mnt/server/ServerData/Mods /mnt/server/ServerData/Saved/Config /mnt/server/ServerData/Saved/Logs /mnt/server/workshop\n\ncat > /mnt/server/bellwright-start.sh <<'BELLWRIGHT_START_EOF'\n#!/bin/bash\n# Bellwright dedicated server under Wine on Pelican: start script.\n# Written into the server folder by the egg's install script; Reinstall puts back the current version.\n# Server settings come from the egg variables (environment), not from this file.\n#\n# The launch line copies Donkey Crew's Bellwright Server Manager (ServerManager.Core, ServerCommandLine.Build):\n#   Karvenia_08?listen -PlatformMode=<mode> [Steam flags] -ServerName=\"...\" -SaveFile=\"...\" -UserDir=\"...\"\n#   -ModsDir=\"...\" MaxSessionPlayers=N -Port= -QueryPort= -PingPort= -ServerFpsCap= [-NetRevision=]\n#   -unattended -LOG=... [extra args]\n# with MIST_ADMIN_SECRET / MIST_ADMIN_PORT (admin channel) and MIST_SERVER_PASSWORD in the environment.\n\nH=\"${BELLWRIGHT_HOME:-/home/container}\"  # override only for testing\nDATA=\"$H/ServerData\"\nWIN64=\"$H/Bellwright/Binaries/Win64\"\nHELPER=\"$H/bellwright-helper.py\"\nLOGFILE=\"$DATA/Saved/Logs/Bellwright.log\"\ncd \"$H\" || exit 1\n\nsay() { echo \"[bellwright] $*\"; }\n# no pgrep needed; the [B] keeps grep from matching its own command line\nserver_running() { grep -qsa '[B]ellwrightServer' /proc/[0-9]*/cmdline; }\nwinpath() { printf 'Z:%s' \"${1//\\//\\\\}\"; }\n\n# ---- server executable (Shipping build first, like the manager)\nEXE=\"$WIN64/BellwrightServer-Win64-Shipping.exe\"\n[ -f \"$EXE\" ] || EXE=\"$WIN64/BellwrightServer.exe\"\nif [ ! -f \"$EXE\" ]; then\n    say \"No server executable in $WIN64. Reinstall the server from the panel.\"\n    exit 1\nfi\n# The server reads its Steam game id (1812450) from steam_appid.txt next to the exe.\n[ \"$(cat \"$WIN64/steam_appid.txt\" 2>/dev/null)\" = \"1812450\" ] || printf '1812450' > \"$WIN64/steam_appid.txt\"\nmkdir -p \"$DATA/Mods\" \"$DATA/Saved/Config\" \"$DATA/Saved/Logs\"\n\nHAVE_PY=0\ncommand -v python3 >/dev/null 2>&1 && HAVE_PY=1\n[ \"$HAVE_PY\" = 1 ] || say \"python3 is missing in this image: no mod sync, no graceful stop (Stop will kill the server).\"\n\n# ---- Workshop mods\nif [ -n \"${WORKSHOP_MODS// /}\" ]; then\n    if [ \"${MOD_AUTO_UPDATE:-1}\" = \"1\" ]; then\n        ARGS=()\n        for id in $(echo \"$WORKSHOP_MODS\" | tr ',;' '  '); do\n            case \"$id\" in ''|*[!0-9]*) continue ;; esac\n            ARGS+=(+workshop_download_item 1812450 \"$id\")\n        done\n        if [ ${#ARGS[@]} -gt 0 ]; then\n            say \"Downloading / updating $(( ${#ARGS[@]} / 3 )) Workshop mod(s)...\"\n            mkdir -p \"$H/workshop\" \"$H/.steamcmd-home\"\n            # SteamCMD's HOME kept out of the server folder (see install script)\n            HOME=\"$H/.steamcmd-home\" ./steamcmd/steamcmd.sh +@sSteamCmdForcePlatformType windows +force_install_dir \"$H/workshop\" \\\n                +login anonymous \"${ARGS[@]}\" +quit | grep -E 'Success|ERROR|Downloading item' || true\n        fi\n    fi\nfi\n[ \"$HAVE_PY\" = 1 ] && python3 \"$HELPER\" mods\n\n# ---- admin channel (loopback inside this container only)\nMIST_ADMIN_PORT=\"\"\nMIST_ADMIN_SECRET=\"\"\nif [ \"$HAVE_PY\" = 1 ]; then\n    MIST_ADMIN_PORT=$(python3 \"$HELPER\" port 2>/dev/null)\n    MIST_ADMIN_SECRET=$(python3 \"$HELPER\" secret 2>/dev/null)\nfi\ncase \"$MIST_ADMIN_PORT\" in ''|*[!0-9]*) MIST_ADMIN_PORT=$(( 40000 + RANDOM % 20000 )) ;; esac\n[ -n \"$MIST_ADMIN_SECRET\" ] || MIST_ADMIN_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \\n')\nexport MIST_ADMIN_PORT MIST_ADMIN_SECRET\nif [ -n \"${SERVER_PASSWORD:-}\" ]; then export MIST_SERVER_PASSWORD=\"$SERVER_PASSWORD\"; else unset MIST_SERVER_PASSWORD; fi\n\n# ---- launch line, written to a batch file so values with spaces reach the game quoted exactly\n# like the manager does (-ServerName=\"My Server\"); plain `wine exe args` would escape the quotes.\nclean() { printf '%s' \"$1\" | tr -d '\"%^&|<>\\r\\n' | tr -s ' ' | sed 's/^ *//; s/ *$//'; }\nNAME=$(clean \"${SERVER_NAME:-Bellwright Server}\")\nSAVE=$(clean \"${SAVE_FILE:-World}\")\nMODE=\"${PLATFORM_MODE:-Steam}\"\ncase \"$MODE\" in Steam|Crossplay|PlayStation|Xbox) ;; *) say \"Unknown platform mode '$MODE', using Steam\"; MODE=Steam ;; esac\nFPS=\"${SERVER_FPS_CAP:-60}\"\nLINE=\"Karvenia_08?listen -PlatformMode=$MODE\"\n[ \"$MODE\" = \"Steam\" ] && LINE=\"$LINE -SteamServer=1 -SteamGSGameDir= -SteamGSProductName=Bellwright -SteamGSGameDesc=Bellwright\"\n[ -n \"$NAME\" ] && LINE=\"$LINE -ServerName=\\\"$NAME\\\"\"\n[ -n \"$SAVE\" ] && LINE=\"$LINE -SaveFile=\\\"$SAVE\\\"\"\nLINE=\"$LINE -UserDir=\\\"$(winpath \"$DATA\")\\\" -ModsDir=\\\"$(winpath \"$DATA/Mods\")\\\"\"\nLINE=\"$LINE MaxSessionPlayers=${MAX_PLAYERS:-10} -Port=${SERVER_PORT} -QueryPort=${QUERY_PORT:-27165} -PingPort=${PING_PORT:-27265}\"\nLINE=\"$LINE -ServerFpsCap=$FPS\"\n[ -n \"${NET_REVISION:-}\" ] && LINE=\"$LINE -NetRevision=${NET_REVISION}\"\nLINE=\"$LINE -unattended -LOG=Bellwright.log\"\nEXTRA=$(clean \"${EXTRA_ARGS:-}\")\n[ -n \"$EXTRA\" ] && LINE=\"$LINE $EXTRA\"\n\nprintf '@echo off\\r\\ncd /d \"%s\"\\r\\n\"%s\" %s\\r\\n' \"$(winpath \"$WIN64\")\" \"$(winpath \"$EXE\")\" \"$LINE\" > \"$H/bellwright-launch.bat\"\nsay \"Launching: $(basename \"$EXE\") $LINE\"\n\n# ---- graceful stop: countdown (players online), save, shutdown; Wine is stopped only as a last resort.\n# An empty world pauses and can ignore shutdown, so then (helper exit 3, world already saved) wait only briefly.\nstop_server() {\n    local rc=2 wait=0\n    if [ \"$HAVE_PY\" = 1 ]; then python3 \"$HELPER\" stop; rc=$?; fi\n    case \"$rc\" in\n        0) wait=120 ;;\n        3) wait=20 ;;\n        *) say \"no graceful stop possible (admin channel failed), stopping Wine\" ;;\n    esac\n    for _ in $(seq 1 $(( wait / 2 ))); do server_running || break; sleep 2; done\n    if server_running; then\n        [ \"$rc\" = 3 ] && say \"empty server did not exit by itself (paused), stopping Wine; the world was saved\"\n        [ \"$rc\" = 0 ] && say \"server still running after ${wait}s, stopping Wine\"\n        wineserver -k\n    fi\n}\n\n# ---- console: Pelican's Stop button sends \"stop\"; also save / say / status\n(\n    while read -r cmd rest; do\n        case \"$cmd\" in\n            stop|shutdown|quit|exit) stop_server ;;\n            save) [ \"$HAVE_PY\" = 1 ] && python3 \"$HELPER\" save ;;\n            say|broadcast) [ \"$HAVE_PY\" = 1 ] && python3 \"$HELPER\" say \"$rest\" ;;\n            status) [ \"$HAVE_PY\" = 1 ] && python3 \"$HELPER\" status ;;\n            \"\") ;;\n            *) say \"Commands: stop, save, say <message>, status\" ;;\n        esac\n    done\n) < /dev/stdin &\nCONSOLE_PID=$!\n\n# ---- game log to the panel console (the engine writes nothing useful to stdout under Wine)\ntail -n0 -F \"$LOGFILE\" 2>/dev/null &\nTAIL_PID=$!\n\n# ---- startup detection for the panel: the admin channel answers (and the world has loaded)\nif [ \"$HAVE_PY\" = 1 ]; then\n    # world settings (BW_* egg variables) are applied once the world has loaded, at every start\n    ( python3 \"$HELPER\" ready && python3 \"$HELPER\" settings ) &\nelse\n    ( sleep 90; echo \"Bellwright server is ready (no python3: assumed after 90 s)\" ) &\nfi\nREADY_PID=$!\n\ncleanup() { kill \"$CONSOLE_PID\" \"$TAIL_PID\" \"$READY_PID\" 2>/dev/null; }\ntrap cleanup EXIT\n# A stop signal (the startup command uses exec, so it reaches this script) also stops gracefully.\nSTOPPING=0\non_signal() { [ \"$STOPPING\" = 1 ] && return; STOPPING=1; say \"stop signal received\"; stop_server; }\ntrap on_signal TERM INT\n\nWINE_BIN=wine\ncommand -v wine64 >/dev/null 2>&1 && WINE_BIN=wine64\nsay \"Wine: $($WINE_BIN --version 2>/dev/null), platform $MODE, mods dir ServerData/Mods\"\nWINEDEBUG=\"${WINEDEBUG:--all}\" $WINE_BIN cmd /c \"$(winpath \"$H/bellwright-launch.bat\")\" </dev/null\n# cmd returns as soon as a GUI-subsystem exe has started; wait for every Wine process to end.\n# In the background + wait, so a stop signal is handled at once instead of after Wine exits.\nwineserver -w &\nWAIT_PID=$!\nwhile kill -0 \"$WAIT_PID\" 2>/dev/null; do wait \"$WAIT_PID\"; done\nsay \"Server process ended.\"\nBELLWRIGHT_START_EOF\nchmod +x /mnt/server/bellwright-start.sh\n\ncat > /mnt/server/bellwright-helper.py <<'BELLWRIGHT_HELPER_EOF'\n#!/usr/bin/env python3\n\"\"\"Bellwright on Pelican: helper for the start script.\n\nSubcommands\n  port                 print a free TCP port on 127.0.0.1 (for the admin channel)\n  secret               print a random admin secret\n  mods                 sync Workshop mods into ServerData/Mods and write the load order\n  ready                wait until the server answers on the admin channel, then print the ready line\n  stop                 graceful stop: chat message + countdown if players are online, save, then shutdown\n  save                 ask the server to save the world\n  say <text>           broadcast a message to players\n  status               print the server status\n  settings             apply the world settings from the BW_* egg variables (only those that differ)\n\nEverything here mirrors what Donkey Crew's Bellwright Server Manager does on Windows:\n  - mods are copied from steamapps/workshop/content/1812450/<id> into <UserDir>/Mods/<folderName>\n    (folderName from the mod's modinfo.json), with \"active\": true in that modinfo.json;\n  - load order lives in <UserDir>/Saved/Config/modloadorder.json as\n    {\"modLoadOrder\": [{\"name\": <folderName>, \"steamId\": <id>}, ...]};\n  - the admin channel is JSON lines on 127.0.0.1:$MIST_ADMIN_PORT: the client sends\n    {\"secret\": ...}, the server answers {\"hello\": true, \"protocol\": n, \"build\": \"...\"},\n    then requests are {\"id\": n, \"cmd\": \"...\", \"args\": {...}} and replies carry the same id.\n\"\"\"\nimport json\nimport os\nimport re\nimport secrets\nimport shutil\nimport socket\nimport sys\nimport time\n\nHOME = os.environ.get(\"BELLWRIGHT_HOME\", \"/home/container\")  # override only for testing\nDATA = os.path.join(HOME, \"ServerData\")\nMODS = os.path.join(DATA, \"Mods\")\nSTAGING = os.path.join(DATA, \"Mods.staging\")\nORDER_FILE = os.path.join(DATA, \"Saved\", \"Config\", \"modloadorder.json\")\nWORKSHOP = os.path.join(HOME, \"workshop\", \"steamapps\", \"workshop\", \"content\", \"1812450\")\nINVALID_NAME = re.compile(r'[<>:\"/\\\\|?*\\x00-\\x1f]')\n\n\ndef log(msg):\n    print(f\"[bellwright] {msg}\", flush=True)\n\n\n# ---------------------------------------------------------------- JSON files\n\ndef read_json(path):\n    try:\n        with open(path, encoding=\"utf-8-sig\") as f:\n            data = json.load(f)\n        return data if isinstance(data, dict) else None\n    except (OSError, ValueError):\n        return None\n\n\ndef write_json(path, data):\n    os.makedirs(os.path.dirname(path), exist_ok=True)\n    tmp = path + \".tmp\"\n    with open(tmp, \"w\", encoding=\"utf-8\") as f:\n        json.dump(data, f, indent=2)\n        f.write(\"\\n\")\n    os.replace(tmp, path)\n\n\ndef field(obj, name):\n    \"\"\"Case-insensitive lookup, like the manager's JSON reader.\"\"\"\n    for k, v in obj.items():\n        if k.lower() == name.lower():\n            return v\n    return None\n\n\ndef steam_id(info):\n    v = field(info, \"steamId\")\n    try:\n        return int(v)\n    except (TypeError, ValueError):\n        return 0\n\n\n# ---------------------------------------------------------------- mods\n\ndef tree_signature(folder):\n    \"\"\"(relative path, size, mtime) of every file except modinfo.json, which we edit.\"\"\"\n    sig = []\n    for root, _dirs, files in os.walk(folder):\n        for name in files:\n            full = os.path.join(root, name)\n            rel = os.path.relpath(full, folder)\n            if rel.lower() == \"modinfo.json\":\n                continue\n            st = os.stat(full)\n            sig.append((rel, st.st_size, int(st.st_mtime)))\n    return sorted(sig)\n\n\ndef installed_mods():\n    \"\"\"{folderName: steamId} for every folder in Mods that has a readable modinfo.json.\"\"\"\n    found = {}\n    if not os.path.isdir(MODS):\n        return found\n    for name in sorted(os.listdir(MODS)):\n        info = read_json(os.path.join(MODS, name, \"modinfo.json\"))\n        if info is not None:\n            found[name] = steam_id(info)\n    return found\n\n\ndef install_one(item_id):\n    \"\"\"Copy one downloaded Workshop item into Mods. Returns its folder name, or None.\"\"\"\n    src = os.path.join(WORKSHOP, str(item_id))\n    info = read_json(os.path.join(src, \"modinfo.json\"))\n    if info is None:\n        log(f\"mod {item_id}: not downloaded or no readable modinfo.json, skipped\")\n        return None\n    folder = str(field(info, \"folderName\") or \"\").strip() or str(item_id)\n    if folder in (\".\", \"..\") or INVALID_NAME.search(folder) or len(folder) > 120:\n        log(f\"mod {item_id}: unusable folderName {folder!r} in its modinfo.json, skipped\")\n        return None\n    dest = os.path.join(MODS, folder)\n    current = read_json(os.path.join(dest, \"modinfo.json\"))\n    if current is not None and steam_id(current) not in (0, item_id):\n        log(f\"mod {item_id}: Mods/{folder} already holds another mod ({steam_id(current)}), skipped\")\n        return None\n    title = field(info, \"title\") or folder\n    if current is not None and tree_signature(src) == tree_signature(dest):\n        if field(current, \"active\") is not True:\n            current[\"active\"] = True\n            write_json(os.path.join(dest, \"modinfo.json\"), current)\n        log(f\"mod {item_id} '{title}': up to date in Mods/{folder}\")\n        return folder\n    # Copy into staging, then swap, so a failed copy never leaves a half-written mod.\n    new = os.path.join(STAGING, \"new\")\n    old = os.path.join(STAGING, \"old\")\n    shutil.rmtree(STAGING, ignore_errors=True)\n    os.makedirs(STAGING)\n    shutil.copytree(src, new)\n    staged = read_json(os.path.join(new, \"modinfo.json\")) or {}\n    staged[\"active\"] = True\n    write_json(os.path.join(new, \"modinfo.json\"), staged)\n    os.makedirs(MODS, exist_ok=True)\n    if os.path.isdir(dest):\n        os.rename(dest, old)\n    os.rename(new, dest)\n    shutil.rmtree(STAGING, ignore_errors=True)\n    log(f\"mod {item_id} '{title}': installed into Mods/{folder}\")\n    return folder\n\n\ndef cmd_mods(argv):\n    raw = os.environ.get(\"WORKSHOP_MODS\", \"\")\n    ids = []\n    for tok in re.split(r\"[\\s,;]+\", raw.strip()):\n        if not tok:\n            continue\n        if not tok.isdigit():\n            log(f\"Workshop Mods: '{tok}' is not a Workshop item id, ignored\")\n            continue\n        if int(tok) not in ids:\n            ids.append(int(tok))\n\n    wanted = []  # (folderName, steamId) in the order given\n    for item_id in ids:\n        folder = install_one(item_id)\n        if folder:\n            wanted.append((folder, item_id))\n\n    # Workshop mods that are no longer in the list are removed (local mods, steamId 0, are never touched).\n    keep_ids = {sid for _f, sid in wanted} | set(ids)  # a listed id whose download failed keeps its old copy\n    for folder, sid in installed_mods().items():\n        if sid and sid not in keep_ids:\n            shutil.rmtree(os.path.join(MODS, folder), ignore_errors=True)\n            log(f\"mod {sid}: no longer in Workshop Mods, removed Mods/{folder}\")\n\n    present = installed_mods()\n    by_id = {s: f for f, s in present.items() if s}\n    by_id.update({s: f for f, s in wanted})\n    # Workshop mods in the order given; one whose download failed this time keeps its old copy and place.\n    order = [(by_id[i], i) for i in ids if i in by_id]\n    # Local mods: keep their previous order, then any new ones alphabetically.\n    previous = read_json(ORDER_FILE) or {}\n    prev_list = field(previous, \"modLoadOrder\") or []\n    names = {f for f, _s in order}\n    for entry in prev_list if isinstance(prev_list, list) else []:\n        if isinstance(entry, dict):\n            name = str(field(entry, \"name\") or \"\")\n            if name in present and present[name] == 0 and name not in names:\n                order.append((name, 0))\n                names.add(name)\n    for name, sid in present.items():\n        if name not in names:\n            order.append((name, sid))\n            names.add(name)\n\n    write_json(ORDER_FILE, {\"modLoadOrder\": [{\"name\": f, \"steamId\": s} for f, s in order]})\n    log(f\"mods: {len(order)} in load order ({', '.join(f for f, _s in order) or 'none'})\")\n    return 0\n\n\n# ---------------------------------------------------------------- admin channel\n\nclass Admin:\n    def __init__(self, timeout=10.0):\n        port = int(os.environ[\"MIST_ADMIN_PORT\"])\n        self.sock = socket.create_connection((\"127.0.0.1\", port), timeout=timeout)\n        self.file = self.sock.makefile(\"rwb\")\n        self.next_id = 1\n        self._send({\"secret\": os.environ[\"MIST_ADMIN_SECRET\"]})\n        hello = self._read()\n        if not isinstance(hello, dict) or \"hello\" not in hello:\n            raise RuntimeError(\"the server did not answer the handshake with hello\")\n        self.build = hello.get(\"build\")\n\n    def _send(self, obj):\n        self.file.write(json.dumps(obj).encode() + b\"\\n\")\n        self.file.flush()\n\n    def _read(self):\n        line = self.file.readline(1 << 20)\n        if not line:\n            raise RuntimeError(\"the server closed the admin connection\")\n        return json.loads(line)\n\n    def call(self, cmd, args=None):\n        req = {\"id\": self.next_id, \"cmd\": cmd}\n        if args is not None:\n            req[\"args\"] = args\n        self.next_id += 1\n        self._send(req)\n        while True:\n            msg = self._read()\n            if isinstance(msg, dict) and msg.get(\"id\") == req[\"id\"]:\n                if msg.get(\"ok\") is False:\n                    err = msg.get(\"error\") or {}\n                    raise RuntimeError(f\"{cmd}: {err.get('message') or err}\")\n                return msg.get(\"result\") or {}\n            # anything else is an event line; ignore it\n\n    def close(self):\n        try:\n            self.sock.close()\n        except OSError:\n            pass\n\n\ndef with_admin(fn):\n    try:\n        admin = Admin()\n    except (OSError, RuntimeError, ValueError, KeyError) as e:\n        log(f\"admin channel unreachable: {e}\")\n        return 2\n    try:\n        return fn(admin)\n    except (OSError, RuntimeError, ValueError) as e:\n        log(f\"admin command failed: {e}\")\n        return 1\n    finally:\n        admin.close()\n\n\ndef cmd_ready(argv):\n    # The engine prints nothing useful to stdout under Wine, so readiness = the admin channel answers\n    # and (on builds that report it) the world has loaded.\n    while True:\n        try:\n            admin = Admin(timeout=5)\n            try:\n                status = admin.call(\"status\")\n            finally:\n                admin.close()\n            ready = status.get(\"world_ready\")\n            if ready is None or ready is True:\n                print(f\"Bellwright server is ready (build {admin.build}, game {status.get('game_version', '?')})\",\n                      flush=True)\n                return 0\n        except (OSError, RuntimeError, ValueError, KeyError):\n            pass\n        time.sleep(5)\n\n\nSTOP_EMPTY = 3  # exit code: world saved, but nobody is online, so the game may be paused and ignore shutdown\n\n\ndef cmd_stop(argv):\n    \"\"\"Countdown (only with players online), then an explicit save, then shutdown.\n\n    Exit 0: shutdown sent with players online; the game saves again and exits by itself.\n    Exit 3: nobody online. An empty world pauses and can ignore shutdown, so the caller waits briefly and then\n            stops Wine itself; the explicit save before it is what keeps the world.\n    Exit 1/2: admin channel failed / unreachable; nothing was saved by us.\n    \"\"\"\n    countdown = int(os.environ.get(\"STOP_COUNTDOWN\", \"30\") or 0)\n\n    def run(admin):\n        players = int(admin.call(\"status\").get(\"players\") or 0)\n        if players > 0:\n            # always tell the players in chat; the countdown is the game's own on-screen timer on top of that\n            when = f\"in {countdown} seconds\" if countdown > 0 else \"now\"\n            message = f\"Server is shutting down {when}. The world will be saved.\"\n            try:\n                admin.call(\"broadcast\", {\"message\": message})\n            except (OSError, RuntimeError, ValueError) as e:\n                log(f\"shutdown message failed: {e}\")\n            log(f\"{players} player(s) online, told them: {message}\")\n            if countdown > 0:\n                admin.call(\"countdown\", {\"seconds\": countdown, \"message\": \"Server is shutting down\"})\n                time.sleep(countdown)\n            players = int(admin.call(\"status\").get(\"players\") or 0)\n        try:\n            saved = admin.call(\"saveworld\")\n            if saved.get(\"saved\"):\n                log(\"world saved\")\n            else:\n                log(f\"save before shutdown did not happen {saved.get('reason') or ''}\".rstrip())\n        except (OSError, RuntimeError, ValueError) as e:\n            log(f\"save before shutdown failed: {e}\")\n        try:\n            admin.call(\"shutdown\")\n            log(\"shutdown sent\")\n        except (OSError, RuntimeError, ValueError) as e:\n            # the game can close the channel while it shuts down; that is not a failure\n            log(f\"shutdown: {e}\")\n        return STOP_EMPTY if players == 0 else 0\n\n    return with_admin(run)\n\n\ndef cmd_save(argv):\n    def run(admin):\n        r = admin.call(\"saveworld\")\n        log(f\"save: {'done' if r.get('saved') else 'not saved'} {r.get('reason') or ''}\".rstrip())\n        return 0\n    return with_admin(run)\n\n\ndef cmd_say(argv):\n    text = \" \".join(argv).strip()\n    if not text:\n        log(\"usage: say <message>\")\n        return 1\n\n    def run(admin):\n        admin.call(\"broadcast\", {\"message\": text})\n        log(f\"broadcast: {text}\")\n        return 0\n    return with_admin(run)\n\n\ndef cmd_status(argv):\n    def run(admin):\n        s = admin.call(\"status\")\n        log(\"players {}/{} \u00b7 up {}s \u00b7 tick {} ms \u00b7 memory {} MB \u00b7 game {} \u00b7 world ready {}\".format(\n            s.get(\"players\"), s.get(\"max_players\"), s.get(\"uptime_s\"), s.get(\"avg_tick_ms\"),\n            s.get(\"memory_mb\"), s.get(\"game_version\"), s.get(\"world_ready\")))\n        return 0\n    return with_admin(run)\n\n\nSETTING_ENV_PREFIX = \"BW_\"  # egg variable for game setting \"raid_strength\" is BW_RAID_STRENGTH\n\n\ndef parse_setting(spec, raw):\n    \"\"\"Turn an egg variable's text into the game's value for this setting, or raise ValueError.\n\n    The game describes each setting itself (settings_get): kind bool / enum (options) / number (min, max).\n    \"\"\"\n    kind = spec.get(\"kind\")\n    text = str(raw).strip()\n    if kind == \"bool\":\n        low = text.lower()\n        if low in (\"1\", \"true\", \"yes\", \"on\"):\n            return True\n        if low in (\"0\", \"false\", \"no\", \"off\"):\n            return False\n        raise ValueError(f\"'{text}' is not true/false\")\n    if kind == \"enum\":\n        options = spec.get(\"options\") or []\n        for opt in options:\n            if str(opt).lower() == text.lower():\n                return opt\n        raise ValueError(f\"'{text}' is not one of {', '.join(map(str, options))}\")\n    if kind == \"number\":\n        try:\n            value = float(text)\n        except ValueError:\n            raise ValueError(f\"'{text}' is not a number\") from None\n        lo, hi = spec.get(\"min\"), spec.get(\"max\")\n        if (lo is not None and value < lo) or (hi is not None and value > hi):\n            raise ValueError(f\"{text} is outside {lo}-{hi}\")\n        return int(value) if value.is_integer() else value\n    raise ValueError(f\"unknown kind '{kind}'\")\n\n\ndef same_value(a, b):\n    if isinstance(a, bool) or isinstance(b, bool):\n        return a is b\n    if isinstance(a, (int, float)) and isinstance(b, (int, float)):\n        return abs(a - b) < 1e-6\n    return a == b\n\n\ndef cmd_settings(argv):\n    \"\"\"Apply the world settings from the egg variables (BW_*) through the admin channel.\n\n    Reads the live settings first and sends only the ones that differ, in one settings_set call shaped like\n    Donkey Crew's Server Manager (args = {name: value}). A bad value is logged and skipped; nothing here stops the\n    server. Settings without a variable are left alone.\n    \"\"\"\n    def run(admin):\n        live = admin.call(\"settings_get\").get(\"settings\") or []\n        changes, olds, checked = {}, {}, 0\n        for spec in live:\n            name = spec.get(\"name\")\n            raw = os.environ.get(SETTING_ENV_PREFIX + str(name).upper())\n            if not name or raw is None or str(raw).strip() == \"\":\n                continue\n            checked += 1\n            try:\n                want = parse_setting(spec, raw)\n            except ValueError as e:\n                log(f\"setting {name}: skipped, {e}\")\n                continue\n            if not same_value(want, spec.get(\"value\")):\n                changes[name] = want\n                olds[name] = spec.get(\"value\")\n        if not changes:\n            log(f\"settings: nothing to change ({checked} of {len(live)} world settings set in the egg, all as live)\")\n            return 0\n        try:\n            admin.call(\"settings_set\", changes)\n            applied = changes\n        except RuntimeError as e:\n            # one bad value can refuse the whole batch: fall back to one at a time\n            log(f\"settings: batch refused ({e}), applying one at a time\")\n            applied = {}\n            for name, value in changes.items():\n                try:\n                    admin.call(\"settings_set\", {name: value})\n                    applied[name] = value\n                except RuntimeError as e1:\n                    log(f\"setting {name}: refused by the game, {e1}\")\n        for name, value in applied.items():\n            log(f\"setting {name}: {json.dumps(olds[name])} -> {json.dumps(value)}\")\n        # read back, so the log shows what the game really holds\n        now = {s.get(\"name\"): s.get(\"value\") for s in admin.call(\"settings_get\").get(\"settings\") or []}\n        wrong = [n for n, v in applied.items() if not same_value(now.get(n), v)]\n        if wrong:\n            log(f\"settings: the game did not keep {', '.join(wrong)}\")\n        return 0\n\n    return with_admin(run)\n\n\ndef cmd_port(argv):\n    with socket.socket() as s:\n        s.bind((\"127.0.0.1\", 0))\n        print(s.getsockname()[1])\n    return 0\n\n\ndef cmd_secret(argv):\n    print(secrets.token_hex(24))\n    return 0\n\n\nCOMMANDS = {\n    \"port\": cmd_port, \"secret\": cmd_secret, \"mods\": cmd_mods, \"ready\": cmd_ready,\n    \"stop\": cmd_stop, \"save\": cmd_save, \"say\": cmd_say, \"status\": cmd_status, \"settings\": cmd_settings,\n}\n\nif __name__ == \"__main__\":\n    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:\n        print(\"usage: bellwright-helper.py \" + \"|\".join(COMMANDS), file=sys.stderr)\n        sys.exit(64)\n    sys.exit(COMMANDS[sys.argv[1]](sys.argv[2:]))\nBELLWRIGHT_HELPER_EOF\nchmod +x /mnt/server/bellwright-helper.py\n\necho \"-----------------------------------------\"\necho \"Installation completed.\"\necho \"Runtime: a yolks:wine_* image. Allocations: game port (primary) + QUERY_PORT + PING_PORT.\"\necho \"Mods: put Workshop ids in the Workshop Mods variable, in load order (copy them in by hand: see README).\"\necho \"-----------------------------------------\"",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Server Name",
+            "description": "Name shown in the server browser. No double quotes or % ^ & | < >.",
+            "env_variable": "SERVER_NAME",
+            "default_value": "Bellwright Server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "max:80",
+                "not_regex:/[\"%^&\\x7C<>]/"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Server Password",
+            "description": "Join password. Empty = no password. Passed to the game in MIST_SERVER_PASSWORD, never on the command line.",
+            "env_variable": "SERVER_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "nullable",
+                "string",
+                "max:64"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Max Players",
+            "description": "Maximum players online at once (MaxSessionPlayers).",
+            "env_variable": "MAX_PLAYERS",
+            "default_value": "10",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "integer",
+                "between:1,64"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Save File",
+            "description": "World save name (-SaveFile). The save lives in ServerData/Saved/SaveGames.",
+            "env_variable": "SAVE_FILE",
+            "default_value": "World",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "max:64",
+                "regex:/^[A-Za-z0-9_-]+$/"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Platform Mode",
+            "description": "Who can join: Steam (Steam players only), Crossplay (Steam + Microsoft Store/Xbox + PlayStation), PlayStation or Xbox. Steam mode adds the Steam game-server flags.",
+            "env_variable": "PLATFORM_MODE",
+            "default_value": "Crossplay",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Steam,Crossplay,PlayStation,Xbox"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Query Port",
+            "description": "SECOND allocation, required. Steam query port (-QueryPort). Default 27165.",
+            "env_variable": "QUERY_PORT",
+            "default_value": "27165",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "integer",
+                "between:1024,65535"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Ping Port",
+            "description": "THIRD allocation, required. Ping port (-PingPort). Default 27265.",
+            "env_variable": "PING_PORT",
+            "default_value": "27265",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "integer",
+                "between:1024,65535"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Server FPS Cap",
+            "description": "Server tick cap (-ServerFpsCap), 1-1000. Default 60.",
+            "env_variable": "SERVER_FPS_CAP",
+            "default_value": "60",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "integer",
+                "between:1,1000"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Workshop Mods",
+            "description": "Steam Workshop item ids, separated by commas or spaces, IN LOAD ORDER (first loads first). Each start tries to download/update them with SteamCMD (anonymous login, which cannot download Bellwright Workshop items: copy them by hand into workshop/steamapps/workshop/content/1812450/<id> and set Update Mods On Start to 0, see the README), copies them into ServerData/Mods/<folderName> and writes Saved/Config/modloadorder.json, the same way Donkey Crew's Server Manager does. Workshop mods removed from this list are deleted; mods you upload yourself into ServerData/Mods (no steamId) are kept.",
+            "env_variable": "WORKSHOP_MODS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "nullable",
+                "string",
+                "max:2000",
+                "regex:/^[0-9,;\\s]*$/"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Update Mods On Start",
+            "description": "1 = try to download/update the Workshop mods at every start (needs a Steam login that owns Bellwright; anonymous fails). 0 = use the copies already in workshop/steamapps/workshop/content/1812450.",
+            "env_variable": "MOD_AUTO_UPDATE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Stop Countdown",
+            "description": "Seconds of in-game countdown before Stop shuts the server down, only when players are online. 0 = none.",
+            "env_variable": "STOP_COUNTDOWN",
+            "default_value": "30",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "integer",
+                "between:0,600"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Net Revision",
+            "description": "Optional network revision override (-NetRevision). Leave empty unless a game update tells you to.",
+            "env_variable": "NET_REVISION",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "nullable",
+                "integer"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Extra Arguments",
+            "description": "Extra command-line arguments added at the end.",
+            "env_variable": "EXTRA_ARGS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "nullable",
+                "string",
+                "max:256",
+                "not_regex:/[\"%^&\\x7C<>]/"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Auto Update",
+            "description": "Update the server files at every start (the yolks wine image runs SteamCMD before the server).",
+            "env_variable": "AUTO_UPDATE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Steam Branch",
+            "description": "Steam branch, e.g. preview. Empty = public.",
+            "env_variable": "SRCDS_BETAID",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "nullable",
+                "string",
+                "max:64"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Steam Branch Password",
+            "description": "Password for a protected Steam branch.",
+            "env_variable": "SRCDS_BETAPASS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "nullable",
+                "string",
+                "max:64"
+            ],
+            "sort": null
+        },
+        {
+            "name": "App ID",
+            "description": "Bellwright dedicated server Steam app id. Do not edit.",
+            "env_variable": "SRCDS_APPID",
+            "default_value": "4664430",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": [
+                "required",
+                "string",
+                "in:4664430"
+            ],
+            "sort": null
+        },
+        {
+            "name": "Windows Install",
+            "description": "Forces SteamCMD to pull the Windows depot (the server is Windows-only). Must stay 1.",
+            "env_variable": "WINDOWS_INSTALL",
+            "default_value": "1",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": [
+                "required",
+                "in:1"
+            ],
+            "sort": null
+        },
+        {
+            "name": "WINEARCH",
+            "description": "64-bit Wine prefix.",
+            "env_variable": "WINEARCH",
+            "default_value": "win64",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": [
+                "required",
+                "string",
+                "in:win64"
+            ],
+            "sort": null
+        },
+        {
+            "name": "WINEDEBUG",
+            "description": "Wine log verbosity. Set to +loaddll or err+all when debugging.",
+            "env_variable": "WINEDEBUG",
+            "default_value": "-all",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": [
+                "required",
+                "string",
+                "max:32"
+            ],
+            "sort": null
+        },
+        {
+            "name": "WINETRICKS_RUN",
+            "description": "Components the wine image installs into the prefix at boot (MSVC runtimes for the Unreal server).",
+            "env_variable": "WINETRICKS_RUN",
+            "default_value": "vcrun2022",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": [
+                "nullable",
+                "string",
+                "max:64"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Raids enabled",
+            "description": "Raids enabled: on (1) or off (0). Game default: on. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_RAIDS_ENABLED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Raids on outposts enabled",
+            "description": "Raids on outposts enabled: on (1) or off (0). Game default: on. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_RAIDS_ON_OUTPOSTS_ENABLED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Raid frequency",
+            "description": "Raid frequency: Low, Medium, High. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_RAID_FREQUENCY",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Low,Medium,High"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Raid strength",
+            "description": "Raid strength: Easy, Medium, Hard, VeryHard, Impossible. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_RAID_STRENGTH",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Easy,Medium,Hard,VeryHard,Impossible"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Brigands reclamation party frequency",
+            "description": "Brigands reclamation party frequency: Low, Medium, High. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_BRIGANDS_RAID_FREQUENCY",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Low,Medium,High"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Brigands reclamation party strength",
+            "description": "Brigands reclamation party strength: Easy, Medium, Hard, VeryHard, Impossible. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_BRIGANDS_RAID_STRENGTH",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Easy,Medium,Hard,VeryHard,Impossible"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Bandits migration frequency",
+            "description": "Bandits migration frequency: None, Low, Medium, High. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_BANDITS_MIGRATION_FREQUENCY",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:None,Low,Medium,High"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Bandit patrols frequency",
+            "description": "Bandit patrols frequency: Low, Medium, High. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_BANDIT_PATROLS_FREQUENCY",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Low,Medium,High"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Bandit patrols strength",
+            "description": "Bandit patrols strength: Low, Medium, High. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_BANDIT_PATROLS_STRENGTH",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Low,Medium,High"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Multiple threats at once",
+            "description": "Multiple threats at once: on (1) or off (0). Game default: off. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_MULTIPLE_THREATS_ENABLED",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Food spoilage speed",
+            "description": "Food spoilage speed, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_FOOD_SPOILAGE_SPEED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,2"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Hunger speed",
+            "description": "Hunger speed, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_HUNGER_SPEED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,2"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Equipment breaking speed",
+            "description": "Equipment breaking speed, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_EQUIPMENT_BREAKING_SPEED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,2"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Skill learning speed",
+            "description": "Skill learning speed, a multiplier from 0.5 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_SKILLS_LEARNING_SPEED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.5,2"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Melee damage",
+            "description": "Melee damage, a multiplier from 0.25 to 4 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_MELEE_DAMAGE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,4"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Ranged damage",
+            "description": "Ranged damage, a multiplier from 0.25 to 4 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_RANGED_DAMAGE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,4"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Weapon skill requirements",
+            "description": "Weapon skill requirements: on (1) or off (0). Game default: on. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_WEAPON_REQUIREMENTS_ENABLED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Armor skill requirements",
+            "description": "Armor skill requirements: on (1) or off (0). Game default: on. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_ARMOR_REQUIREMENTS_ENABLED",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Fishing difficulty preset",
+            "description": "Fishing difficulty preset: Easy, Medium, Hard, VeryHard. Game default: Medium. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_FISHING_DIFFICULTY_PRESET",
+            "default_value": "Medium",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "string",
+                "in:Easy,Medium,Hard,VeryHard"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Show dialogue choice effects",
+            "description": "Show dialogue choice effects: on (1) or off (0). Game default: on. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_SHOW_DIALOGUE_CHOICE_EFFECTS",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "boolean"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Village needs",
+            "description": "Village needs, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_VILLAGE_NEEDS",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,2"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Village needs prosperity reward",
+            "description": "Village needs prosperity reward, a multiplier from 0.5 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_VILLAGE_NEEDS_PROSPERITY_REWARD",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.5,2"
+            ],
+            "sort": null
+        },
+        {
+            "name": "World: Village needs prosperity penalty",
+            "description": "Village needs prosperity penalty, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "env_variable": "BW_VILLAGE_NEEDS_PROSPERITY_PENALTY",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": [
+                "required",
+                "numeric",
+                "between:0.25,2"
+            ],
+            "sort": null
+        }
+    ]
+}
