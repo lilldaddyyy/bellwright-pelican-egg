@@ -4,7 +4,7 @@
         "version": "PLCN_v3",
         "update_url": null
     },
-    "exported_at": "2026-12-08T07:29:42+00:00",
+    "exported_at": "2026-12-16T05:14:49+00:00",
     "name": "Bellwright (Wine, mods)",
     "author": "222327765+lilldaddyyy@users.noreply.github.com",
     "uuid": "6f1d3b52-8a47-4c1e-9b0e-2d5a7c8e4b13",
@@ -468,85 +468,79 @@
         },
         {
             "name": "World: Food spoilage speed",
-            "description": "Food spoilage speed, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Food spoilage speed, a multiplier from 0.25 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_FOOD_SPOILAGE_SPEED",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,2"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Hunger speed",
-            "description": "Hunger speed, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Hunger speed, a multiplier from 0.25 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_HUNGER_SPEED",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,2"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Equipment breaking speed",
-            "description": "Equipment breaking speed, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Equipment breaking speed, a multiplier from 0.25 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_EQUIPMENT_BREAKING_SPEED",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,2"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Skill learning speed",
-            "description": "Skill learning speed, a multiplier from 0.5 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Skill learning speed, a multiplier from 0.5 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.5-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_SKILLS_LEARNING_SPEED",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.5,2"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Melee damage",
-            "description": "Melee damage, a multiplier from 0.25 to 4 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Melee damage, a multiplier from 0.25 to 4 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-4 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_MELEE_DAMAGE",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,4"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Ranged damage",
-            "description": "Ranged damage, a multiplier from 0.25 to 4 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Ranged damage, a multiplier from 0.25 to 4 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-4 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_RANGED_DAMAGE",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,4"
+                "numeric"
             ],
             "sort": null
         },
@@ -605,43 +599,40 @@
         },
         {
             "name": "World: Village needs",
-            "description": "Village needs, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Village needs, a multiplier from 0.25 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_VILLAGE_NEEDS",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,2"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Village needs prosperity reward",
-            "description": "Village needs prosperity reward, a multiplier from 0.5 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Village needs prosperity reward, a multiplier from 0.5 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.5-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_VILLAGE_NEEDS_PROSPERITY_REWARD",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.5,2"
+                "numeric"
             ],
             "sort": null
         },
         {
             "name": "World: Village needs prosperity penalty",
-            "description": "Village needs prosperity penalty, a multiplier from 0.25 to 2 (1 = normal). Game default: 1. Applied to the world at every start (once it has loaded) through the game's admin channel.",
+            "description": "Village needs prosperity penalty, a multiplier from 0.25 to 2 (1 = normal; decimals such as 0.8 are fine). Game default: 1. A value outside 0.25-2 is skipped at start and noted in the console. Applied to the world at every start (once it has loaded) through the game's admin channel.",
             "env_variable": "BW_VILLAGE_NEEDS_PROSPERITY_PENALTY",
             "default_value": "1",
             "user_viewable": true,
             "user_editable": true,
             "rules": [
                 "required",
-                "numeric",
-                "between:0.25,2"
+                "numeric"
             ],
             "sort": null
         }
