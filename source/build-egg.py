@@ -144,10 +144,13 @@ for key, label, kind, default, extra in SETTINGS:
                              ["required", "string", "in:" + ",".join(extra)]))
     else:
         lo, hi = extra
+        # No between/min/max rule: Pelican 1.0 refuses decimals like 0.8 under "numeric|between:0.25,2" (issue #1).
+        # The helper checks the range against the game's own limits at start and skips (and logs) a value outside it.
         variables.append(var(f"World: {label}", env, fmt(default),
-                             f"{label}, a multiplier from {fmt(lo)} to {fmt(hi)} (1 = normal). Game default: "
-                             f"{fmt(default)}. {APPLIED}",
-                             ["required", "numeric", f"between:{fmt(lo)},{fmt(hi)}"]))
+                             f"{label}, a multiplier from {fmt(lo)} to {fmt(hi)} (1 = normal; decimals such as 0.8 "
+                             f"are fine). Game default: {fmt(default)}. A value outside {fmt(lo)}-{fmt(hi)} is skipped "
+                             f"at start and noted in the console. {APPLIED}",
+                             ["required", "numeric"]))
 
 egg = {
     "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PANEL",
